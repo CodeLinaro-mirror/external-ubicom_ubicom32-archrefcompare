@@ -1,0 +1,10 @@
+The Ubicom port of QEMU has a nonstandard build procedure.
+
+1) .;configure --disable-curl	execute configure in top-level directory. --disable-curl is required for SuSE 10 hosts.
+2) make				execute make in top-level directory (will fail to build; ignore error - was like this when I inherited source)
+3) cd ubicom32-softmmu		cd to ubicom32 big-endian direcdtory
+4) make all			builds big-endian qemu (qemu-system-ubicom32)
+5) cd ../ubicom32el-softmmu	cd to ubicom32 little-endian directory
+6) make all			builds little-endian qemu (qemu-system-ubicom32el)
+
+Note: Ubicom32 little-endian configuration is UNTESTED.

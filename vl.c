@@ -29,6 +29,8 @@
 #include <sys/time.h>
 #include <zlib.h>
 
+#define ARCHREFCOMPARE
+
 /* Needed early for HOST_BSD etc. */
 #include "config-host.h"
 /* Needed early to override system queue definitions on BSD */
@@ -181,6 +183,17 @@ int main(int argc, char **argv)
 /* Max number of bluetooth switches on the commandline.  */
 #define MAX_BT_CMDLINE 10
 
+#ifdef ARCHREFCOMPARE
+extern int archrefcompare_flag;
+extern int archrefcompare_debug_flag;
+extern int DRAM_check_flag, OCM_check_flag;
+extern int EOT_DDR_check_megabytes_num;
+extern int insn_check_flag;
+extern int TLB_value_check_flag;
+extern int flash_write_check_flag;
+extern int pc_miscompare_check_flag;
+#endif
+
 static const char *data_dir;
 const char *bios_name = NULL;
 /* Note: drives_table[MAX_DRIVES] is a dummy block driver if none available
@@ -251,9 +264,13 @@ int alt_grab = 0;
 unsigned int nb_prom_envs = 0;
 const char *prom_envs[MAX_PROM_ENVS];
 #endif
+#if defined(TARGET_UBICOM32)
+const char *verilog_name = NULL;
+#endif
 int nb_drives_opt;
 struct drive_opt drives_opt[MAX_DRIVES];
 int boot_menu;
+int dump_state;
 
 int nb_numa_nodes;
 uint64_t node_mem[MAX_NODES];
@@ -316,9 +333,9 @@ static void set_proc_name(const char *s)
     /* Could rewrite argv[0] too, but that's a bit more complicated.
        This simple way is enough for `top'. */
     prctl(PR_SET_NAME, name);
-#endif    	
+#endif
 }
- 
+
 /***************/
 /* ballooning */
 
@@ -1146,6 +1163,9 @@ static void host_alarm_handler(int host_signum)
 #ifndef CONFIG_IOTHREAD
         if (next_cpu) {
             /* stop the currently executing cpu because a timer occured */
+#ifdef ARCHREFCOMPARE
+            if (!archrefcompare_flag)
+#endif
             cpu_exit(next_cpu);
 #ifdef CONFIG_KQEMU
             if (next_cpu->kqemu_enabled) {
@@ -1334,7 +1354,7 @@ static int dynticks_start_timer(struct qemu_alarm_timer *t)
 
     sigaction(SIGALRM, &act, NULL);
 
-    /* 
+    /*
      * Initialize ev struct to 0 to avoid valgrind complaining
      * about uninitialized data in timer_create call
      */
@@ -3206,7 +3226,7 @@ static int ram_load(QEMUFile *f, void *opaque, int version_id)
             if (ram_load_dead(f, opaque) < 0)
                 return -EINVAL;
         }
-        
+
         if (flags & RAM_SAVE_FLAG_COMPRESS) {
             uint8_t ch = qemu_get_byte(f);
             memset(qemu_get_ram_ptr(addr), ch, TARGET_PAGE_SIZE);
@@ -3698,6 +3718,9 @@ void qemu_notify_event(void)
     CPUState *env = cpu_single_env;
 
     if (env) {
+#ifdef ARCHREFCOMPARE
+        if (!archrefcompare_flag)
+#endif
         cpu_exit(env);
 #ifdef USE_KQEMU
         if (env->kqemu_enabled)
@@ -4210,10 +4233,316 @@ static int qemu_cpu_exec(CPUState *env)
     return ret;
 }
 
+/***************************************
+* Start dump state code
+***************************************/
+
+/*
+** This is some ugly code to save state for the Ubicom32 IP8K processor.
+** It is currently NOT portable to other processors.
+**
+** Usage: send SIGHUP (kill -HUP pid) to the qemu process to generate the dump files.
+*/
+
+#define BUFFER_SIZE 65536
+
+void dump_flash_state(uint32_t start_addr, uint32_t end_addr, const char *filename);
+void dump_flash_state(uint32_t start_addr, uint32_t end_addr, const char *filename)
+{
+	uint8_t buffer[BUFFER_SIZE];
+	uint32_t i, j, index, byte_count;
+	FILE *outfile;
+
+	if (!(outfile = fopen(filename, "wt"))) {
+		printf("dump_flash_state(); unable to open %s\n", filename);
+		exit(0);
+	}
+
+	setvbuf(outfile, 0, _IOFBF, 65536);
+
+	printf("saving 0x%08x to 0x%08x to %s...\n", start_addr, end_addr, filename);
+
+	index = 0;
+
+	for (i=start_addr; i<end_addr; i+=byte_count) {
+
+		byte_count = (end_addr - i) + 1;
+		byte_count = (byte_count < BUFFER_SIZE) ? byte_count : BUFFER_SIZE;
+
+		cpu_physical_memory_read(i, buffer, byte_count);
+
+		for (j=0; j<byte_count; j+=4, index+=4)
+			fprintf(outfile, "%x/ %02x %02x %02x %02x;\n", index, buffer[j], buffer[j+1], buffer[j+2], buffer[j+3]);
+	}
+
+	fclose(outfile);
+}
+
+void dump_OCM_state(uint32_t start_addr, uint32_t end_addr, const char *filename);
+void dump_OCM_state(uint32_t start_addr, uint32_t end_addr, const char *filename)
+{
+	uint8_t buffer[BUFFER_SIZE];
+	uint32_t i, j, byte_count, value;
+	FILE *outfile;
+
+	if (!(outfile = fopen(filename, "wt"))) {
+		printf("dump_OCM_state(); unable to open %s\n", filename);
+		exit(0);
+	}
+
+	printf("saving 0x%08x to 0x%08x to %s...\n", start_addr, end_addr, filename);
+
+	fprintf(outfile, "@0\n");
+
+	for (i=start_addr; i<end_addr; i+=byte_count) {
+
+		byte_count = (end_addr - i) + 1;
+		byte_count = (byte_count < BUFFER_SIZE) ? byte_count : BUFFER_SIZE;
+
+		cpu_physical_memory_read(i, buffer, byte_count);
+
+		for (j=0; j<byte_count; j+=4) {
+
+			value = (buffer[j] << 24) |(buffer[j+1] << 16) | (buffer[j+2] << 8) | buffer[j+3];
+
+			fprintf(outfile, "%08x\n", value);
+		}
+	}
+
+	fclose(outfile);
+}
+
+void dump_generic_format(uint32_t start_addr, uint32_t end_addr, const char *filename);
+void dump_generic_format(uint32_t start_addr, uint32_t end_addr, const char *filename)
+{
+	uint8_t buffer[BUFFER_SIZE];
+	uint32_t i, j, byte_count, value;
+	FILE *outfile;
+
+	if (!(outfile = fopen(filename, "wt"))) {
+		printf("dump_OCM_state(); unable to open %s\n", filename);
+		exit(0);
+	}
+
+	printf("saving 0x%08x to 0x%08x to %s...\n", start_addr, end_addr, filename);
+
+	for (i=start_addr; i<end_addr; i+=byte_count) {
+
+		byte_count = (end_addr - i) + 1;
+		byte_count = (byte_count < BUFFER_SIZE) ? byte_count : BUFFER_SIZE;
+
+		cpu_physical_memory_read(i, buffer, byte_count);
+
+		for (j=0; j<byte_count; j+=4) {
+
+			value = (buffer[j] << 24) |(buffer[j+1] << 16) | (buffer[j+2] << 8) | buffer[j+3];
+
+			fprintf(outfile, "%08x\n", value);
+		}
+	}
+
+	fclose(outfile);
+}
+
+void dump_OCP_range(uint32_t start_addr, uint32_t end_addr, const char *filename, FILE *outfile);
+void dump_OCP_range(uint32_t start_addr, uint32_t end_addr, const char *filename, FILE *outfile)
+{
+	uint8_t buffer[BUFFER_SIZE];
+	uint32_t i, j, byte_count, value;
+
+	printf("saving 0x%08x to 0x%08x to %s...\n", start_addr, end_addr, filename);
+
+	for (i=start_addr; i<end_addr; i+=byte_count) {
+
+		byte_count = (end_addr - i) + 1;
+		byte_count = (byte_count < BUFFER_SIZE) ? byte_count : BUFFER_SIZE;
+
+		cpu_physical_memory_read(i, buffer, byte_count);
+
+		for (j=0; j<byte_count; j+=4) {
+
+			value = (buffer[j] << 24) |(buffer[j+1] << 16) | (buffer[j+2] << 8) | buffer[j+3];
+
+			fprintf(outfile, "%08x\n", value);
+		}
+	}
+}
+
+void dump_OCP_state(uint32_t ocp_addr, const char *filename);
+void dump_OCP_state(uint32_t ocp_addr, const char *filename)
+{
+	FILE *outfile;
+
+	if (!(outfile = fopen(filename, "wt"))) {
+		printf("dump_OCM_state(); unable to open %s\n", filename);
+		exit(0);
+	}
+
+	dump_OCP_range(ocp_addr + 0x100, ocp_addr + 0x1fc, filename, outfile);	/* Timers */
+	dump_OCP_range(ocp_addr + 0x200, ocp_addr + 0x2fc, filename, outfile);	/* TRNG */
+	dump_OCP_range(ocp_addr + 0x400, ocp_addr + 0x4fc, filename, outfile);	/* Security */
+	dump_OCP_range(ocp_addr + 0x700, ocp_addr + 0x7fc, filename, outfile);	/* OCMC */
+	dump_OCP_range(ocp_addr + 0xe00, ocp_addr + 0xffc, filename, outfile);	/* MMU */
+
+	fclose(outfile);
+}
+
+void dump_DRAM_state(uint32_t start_addr, uint32_t end_addr, const char *filename);
+void dump_DRAM_state(uint32_t start_addr, uint32_t end_addr, const char *filename)
+{
+	uint8_t buffer[BUFFER_SIZE];
+	uint16_t value0, value1, value2, value3;
+	uint32_t i, j, index, byte_count;
+	FILE *outfile;
+
+	if (!(outfile = fopen(filename, "wt"))) {
+		printf("dump_DRAM_state(); unable to open %s\n", filename);
+		exit(0);
+	}
+
+	setvbuf(outfile, 0, _IOFBF, 65536);
+
+	printf("saving 0x%08x to 0x%08x to %s...\n", start_addr, end_addr, filename);
+
+	index = 0;
+
+	for (i=start_addr; i<end_addr; i+=byte_count) {
+
+		byte_count = (end_addr - i) + 1;
+		byte_count = (byte_count < BUFFER_SIZE) ? byte_count : BUFFER_SIZE;
+
+		cpu_physical_memory_read(i, buffer, byte_count);
+
+		for (j=0; j<byte_count; j+=8, index+=4) {
+
+			value0 = (buffer[j]   << 8) | buffer[j+1];
+			value1 = (buffer[j+2] << 8) | buffer[j+3];
+			value2 = (buffer[j+4] << 8) | buffer[j+5];
+			value3 = (buffer[j+6] << 8) | buffer[j+7];
+
+			fprintf(outfile, "%x/ %04x %04x %04x %04x;\n", index, value0, value1, value2, value3);
+		}
+	}
+
+	fclose(outfile);
+}
+
+void dump_MP_state(const char *filename);
+void dump_MP_state(const char *filename)
+{
+	int i, j;
+	FILE *outfile;
+
+	if (!(outfile = fopen(filename, "wt"))) {
+		printf("dump_MP_state(); unable to open %s\n", filename);
+		exit(0);
+	}
+
+	printf("saving MP registers...\n");
+
+	for (i=0; i<12; i++)
+		for (j=0; j<64; j++)
+			fprintf(outfile, "%d:%d:%08x\n", i, j, threads[i]->thread_regs[j]);
+
+	for (i=0; i<192; i++)
+		fprintf(outfile, "%d:%08x\n", i, ubicom32_global_registers[i]);
+
+	fclose(outfile);
+}
+
+void dump_machine_state(void);
+void dump_machine_state(void)
+{
+	printf("Started dumping state, this may take a while...\n");
+	dump_flash_state   (0xb0000000, 0xb0ffffff, "qemu.elf.flash.hex");
+	dump_generic_format(0xb8000800, 0xb800083f, "qemu.elf.hrt0");
+	dump_generic_format(0xb8000900, 0xb800093f, "qemu.elf.hrt1");
+	dump_generic_format(0xb8000a00, 0xb8000a1f, "qemu.elf.nrt");
+	dump_OCP_state     (0xb9000000, "qemu.elf.ocp");
+	dump_OCM_state     (0xbffc0000, 0xbfffffff, "qemu.elf.intram");
+	dump_DRAM_state    (0xc0000000, 0xcfffffff, "qemu.elf.sdram.hex16");
+	dump_MP_state("qemu.elf.register.dump");
+	printf("Finished dumping state\n");
+}
+
+/***************************************
+* End dump state code
+***************************************/
+
+#ifdef ARCHREFCOMPARE
+
+#define THREAD_NUM(env) (env->cpu_index)
+
+int archrefcompare_get_next_instruction(int *thread, uint32_t *pc);
+int archrefcompare_verify_changes(void);
+void archrefcompare_open_file(char *filename);
+
+void clear_thread_state(CPUState *env, uint32_t pc_value);
+void clear_thread_state(CPUState *env, uint32_t pc_value)
+{
+    env->stopped = env->stop = env->halted = env->exit_request = 0;
+
+    env->thread_regs[0x38] = env->current_pc;
+    env->thread_regs[0x34] = env->current_pc = pc_value;
+
+    cpu_single_step(env, SSTEP_ENABLE|SSTEP_NOIRQ|SSTEP_NOTIMER);
+
+    /* Flush the QEMU TLB entries so QEMU will reload from the IP8K TLBs */
+
+    tlb_flush(env, 1);
+}
+#endif
+
 static void tcg_cpu_exec(void)
 {
     int ret = 0;
 
+#ifdef ARCHREFCOMPARE
+    int thread_num, error_flag;
+    uint32_t pc_value;
+    CPUState *env;
+
+    if (archrefcompare_flag) {
+
+        if (!archrefcompare_get_next_instruction(&thread_num, &pc_value))
+                exit(0);
+
+	/* Find the CPU to single-step */
+
+        env = threads[thread_num];
+
+	/* Clear all the stop/halted thread states so the thread will execute properly */
+
+        clear_thread_state(env, pc_value);
+
+        if (archrefcompare_debug_flag)
+            printf("QEMU: single-stepping thread: %d, PC: 0x%08x\n", THREAD_NUM(env), pc_value);
+
+	/* Call the QEMU core to single-step the instruction */
+
+        ret = qemu_cpu_exec(env);
+
+        error_flag = 0;
+
+#if 0
+        if (pc_update_check_flag && (env->thread_regs[0x34] == env->current_pc)) {
+
+            /* For BKPT, the PC does not change. */
+
+            printf("WARNING: program counter did not change after instruction execution; before: %08x, after: %08x\n",
+                env->current_pc, env->thread_regs[0x34]);
+        }
+#endif
+
+       if (!archrefcompare_verify_changes()) {
+            printf("archrefcompare_verify_changes() failed\n");
+            error_flag = 1;
+        }
+
+        if (error_flag)
+            abort();
+    }
+#else
     if (next_cpu == NULL)
         next_cpu = first_cpu;
     for (; next_cpu != NULL; next_cpu = next_cpu->next_cpu) {
@@ -4225,6 +4554,12 @@ static void tcg_cpu_exec(void)
             timer_alarm_pending = 0;
             break;
         }
+
+	if (dump_state) {
+		dump_state = 0;
+		dump_machine_state();
+	}
+
         if (cpu_can_run(env))
             ret = qemu_cpu_exec(env);
         if (ret == EXCP_DEBUG) {
@@ -4233,6 +4568,7 @@ static void tcg_cpu_exec(void)
             break;
         }
     }
+#endif
 }
 
 static int cpu_has_work(CPUState *env)
@@ -4680,6 +5016,12 @@ static void sigchld_handler(int signal)
     waitpid(-1, NULL, WNOHANG);
 }
 
+static void sighup_handler(int signal)
+{
+    printf("SIGHUP received; setting dump_state = 1\n");
+    dump_state = 1;
+}
+
 static void sighandler_setup(void)
 {
     struct sigaction act;
@@ -4687,12 +5029,14 @@ static void sighandler_setup(void)
     memset(&act, 0, sizeof(act));
     act.sa_handler = termsig_handler;
     sigaction(SIGINT,  &act, NULL);
-    sigaction(SIGHUP,  &act, NULL);
     sigaction(SIGTERM, &act, NULL);
 
     act.sa_handler = sigchld_handler;
     act.sa_flags = SA_NOCLDSTOP;
     sigaction(SIGCHLD, &act, NULL);
+
+    act.sa_handler = sighup_handler;
+    sigaction(SIGHUP,  &act, NULL);
 }
 
 #endif
@@ -4819,6 +5163,15 @@ char *qemu_find_file(int type, const char *name)
         return NULL;
     }
     return buf;
+}
+
+void set_dump_state_flag(int);
+void set_dump_state_flag(int foo)
+
+{
+	printf("set_dump_state_flag(): dump_state set to 1\n");
+
+	foo = dump_state = 1;
 }
 
 int main(int argc, char **argv, char **envp)
@@ -5112,6 +5465,9 @@ int main(int argc, char **argv, char **envp)
                 graphic_rotate = 1;
                 break;
             case QEMU_OPTION_kernel:
+#ifdef ARCHREFCOMPARE
+            case QEMU_OPTION_ELF:
+#endif
                 kernel_filename = optarg;
                 break;
             case QEMU_OPTION_append:
@@ -5527,8 +5883,8 @@ int main(int argc, char **argv, char **envp)
 			}
 			p += 8;
 			set_proc_name(p);
-		     }	
-		 }	
+		     }
+		 }
                 break;
 #if defined(TARGET_SPARC) || defined(TARGET_PPC)
             case QEMU_OPTION_prom_env:
@@ -5621,9 +5977,62 @@ int main(int argc, char **argv, char **envp)
                 xen_mode = XEN_ATTACH;
                 break;
 #endif
+#ifdef TARGET_UBICOM32
+            case QEMU_OPTION_verilog:
+                verilog_name = optarg;
+                break;
+#endif
+#ifdef ARCHREFCOMPARE
+            case QEMU_OPTION_archrefcompare:
+                display_type = DT_NOGRAPHIC;	/* -archrefcompare sets -nographic */
+
+		if (ram_size < (1 << 30)) {
+			printf("setting RAM size to 1 gig for -archrefcompare\n");
+			ram_size = 1 << 30;
+		}
+
+                archrefcompare_flag = 1;
+                break;
+            case QEMU_OPTION_arc_debug:
+                archrefcompare_debug_flag = 1;
+                break;
+            case QEMU_OPTION_no_DRAM_check:
+                DRAM_check_flag = 0;
+                break;
+            case QEMU_OPTION_no_OCM_check:
+                OCM_check_flag = 0;
+                break;
+            case QEMU_OPTION_EOT_DRAM_check_size:
+                EOT_DDR_check_megabytes_num = atoi(optarg);
+
+		if (ram_size < (EOT_DDR_check_megabytes_num << 20))
+			ram_size = EOT_DDR_check_megabytes_num << 20;
+
+                break;
+            case QEMU_OPTION_no_insn_check:
+		insn_check_flag = 0;
+                break;
+            case QEMU_OPTION_no_tlb_value_check:
+		TLB_value_check_flag = 0;
+                break;
+            case QEMU_OPTION_no_flash_write_check:
+		flash_write_check_flag = 0;
+		break;
+            case QEMU_OPTION_no_pc_miscompare_check:
+		pc_miscompare_check_flag = 0;
+		break;
+            case QEMU_OPTION_init_pc:
+                sscanf(optarg, "%x", &init_pc);
+		break;
+#endif
             }
         }
     }
+
+#ifdef ARCHREFCOMPARE
+    if (archrefcompare_flag)
+        archrefcompare_open_file((char *)"mp.trace");
+#endif
 
     /* If no data_dir is specified then try to find it relative to the
        executable path.  */
@@ -5733,8 +6142,14 @@ int main(int argc, char **argv, char **envp)
         fprintf(stderr, "-initrd only allowed with -kernel option\n");
         exit(1);
     }
-
+#ifdef ARCHREFCOMPARE
+    if (archrefcompare_flag)
+        setvbuf(stdout, NULL, _IONBF, 0);
+    else
+        setvbuf(stdout, NULL, _IOLBF, 0);
+#else
     setvbuf(stdout, NULL, _IOLBF, 0);
+#endif
 
     init_timers();
     if (init_timer_alarm() < 0) {
@@ -5988,7 +6403,7 @@ int main(int argc, char **argv, char **envp)
         show_vnc_port = 1;
 #endif
     }
-        
+
 
     switch (display_type) {
     case DT_NOGRAPHIC:

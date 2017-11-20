@@ -103,6 +103,9 @@
 
 #include "qemu_socket.h"
 
+#define ARCHREFCOMPARE
+extern int archrefcompare_flag;
+
 /***********************************************************/
 /* character device */
 
@@ -715,6 +718,15 @@ static void term_exit(void)
 static void term_init(void)
 {
     struct termios tty;
+#ifdef ARCHREFCOMPARE
+    /* If this code is enabled, then terminal output will not be flushed when the progrm abort()s.
+       This problem still occurs even if output buffering is disabled with setvbuf(..., _IONBUF, ...) or
+       output is manually flushed with fflush(stdout).
+
+       So, we simply disable it when sidrefcompare is enabled. */
+
+    if (!archrefcompare_flag) {
+#endif
 
     tcgetattr (0, &tty);
     oldtty = tty;
@@ -738,6 +750,9 @@ static void term_init(void)
         atexit(term_exit);
 
     fcntl(0, F_SETFL, O_NONBLOCK);
+#ifdef ARCHREFCOMPARE
+    }
+#endif
 }
 
 static void qemu_chr_close_stdio(struct CharDriverState *chr)

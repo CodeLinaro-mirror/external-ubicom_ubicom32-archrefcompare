@@ -1319,6 +1319,50 @@ static int cpu_gdb_write_register(CPUState *env, uint8_t *mem_buf, int n)
 
     return 8;
 }
+
+#elif defined (TARGET_UBICOM32)
+#define NUM_CORE_REGS 103
+int cpu_gdb_read_register(CPUState *env, uint8_t *mem_buf, int n)
+{
+    unsigned int address = ubicom32_gdb_index_to_address(env, n);
+    address /= 4;
+
+    if (address < 0x40) {
+	/*
+	 * Per thread register.
+	 */
+	GET_REG32(env->thread_regs[address]);
+    } else {
+	/*
+	 * Reading global regs.
+	 */
+	address -= 0x40;
+	GET_REG32(env->global_regs[address]);
+    }
+    return 0;
+}
+
+int cpu_gdb_write_register(CPUState *env, uint8_t *mem_buf, int n)
+{
+    unsigned int address = ubicom32_gdb_index_to_address(env, n);
+    uint32_t tmp = ldl_p(mem_buf);
+
+    address/= 4;
+    if (address < 0x40) {
+	/*
+	 * Per thread register.
+	 */
+	env->thread_regs[address] = tmp;
+    } else {
+	/*
+	 * Reading global regs.
+	 */
+	address -= 0x40;
+	env->global_regs[address] = tmp;
+    }
+    return 4;
+}
+
 #else
 
 #define NUM_CORE_REGS 0

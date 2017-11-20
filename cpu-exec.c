@@ -22,6 +22,9 @@
 #include "tcg.h"
 #include "kvm.h"
 
+#define ARCHREFCOMPARE
+extern int archrefcompare_flag;
+
 #if !defined(CONFIG_SOFTMMU)
 #undef EAX
 #undef ECX
@@ -220,8 +223,13 @@ int cpu_exec(CPUState *env1)
     uint8_t *tc_ptr;
     unsigned long next_tb;
 
+#ifdef ARCHREFCOMPARE
+    if (!archrefcompare_flag && (cpu_halted(env1) == EXCP_HALTED))
+        return EXCP_HALTED;
+#else
     if (cpu_halted(env1) == EXCP_HALTED)
         return EXCP_HALTED;
+#endif
 
     cpu_single_env = env1;
 
@@ -249,6 +257,7 @@ int cpu_exec(CPUState *env1)
 #elif defined(TARGET_MIPS)
 #elif defined(TARGET_SH4)
 #elif defined(TARGET_CRIS)
+#elif defined(TARGET_UBICOM32)
     /* XXXXX */
 #else
 #error unsupported target CPU
@@ -315,6 +324,8 @@ int cpu_exec(CPUState *env1)
 #elif defined(TARGET_CRIS)
                     do_interrupt(env);
 #elif defined(TARGET_M68K)
+                    do_interrupt(0);
+#elif defined(TARGET_UBICOM32)
                     do_interrupt(0);
 #endif
 #endif
@@ -598,6 +609,8 @@ int cpu_exec(CPUState *env1)
                     log_cpu_state(env, 0);
 #elif defined(TARGET_CRIS)
                     log_cpu_state(env, 0);
+#elif defined(TARGET_UBICOM32)
+                    log_cpu_state(env, 0);
 #else
 #error unsupported target CPU
 #endif
@@ -691,6 +704,12 @@ int cpu_exec(CPUState *env1)
             } /* for(;;) */
         } else {
             env_to_regs();
+#ifdef ARCHREFCOMPARE
+	/* If a privilege violation occurs, this code will go into an infinite loop.
+	   Prevent this from happening when archrefcompare_flag is set. */
+	if (archrefcompare_flag)
+		break;
+#endif
         }
     } /* for(;;) */
 
@@ -712,6 +731,7 @@ int cpu_exec(CPUState *env1)
 #elif defined(TARGET_SH4)
 #elif defined(TARGET_ALPHA)
 #elif defined(TARGET_CRIS)
+#elif defined(TARGET_UBICOM32)
     /* XXXXX */
 #else
 #error unsupported target CPU

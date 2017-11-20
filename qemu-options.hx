@@ -1661,3 +1661,32 @@ DEF("semihosting", 0, QEMU_OPTION_semihosting,
 DEF("old-param", 0, QEMU_OPTION_old_param,
     "-old-param      old param mode\n")
 #endif
+#if defined(TARGET_UBICOM32)
+DEF("verilog", HAS_ARG, QEMU_OPTION_verilog,
+    "-verilog file   set the filename for the run image in Verilog $readmemh format.\n")
+#endif
+#if defined(ARCHREFCOMPARE)
+DEF("elf", HAS_ARG, QEMU_OPTION_ELF,
+    "-elf file       set the filename for the run image in ELF format.\n")
+DEF("archrefcompare", 0, QEMU_OPTION_archrefcompare,
+    "-archrefcompare read trace file and run in archrefcompare mode.\n")
+DEF("arc-debug", 0, QEMU_OPTION_arc_debug,
+    "-arc-debug      enable archrefcompare debug output.\n")
+DEF("no-dram-check", 0, QEMU_OPTION_no_DRAM_check,
+    "-no-dram-check  disable end of test DRAM check.\n")
+DEF("no-ocm-check", 0, QEMU_OPTION_no_OCM_check,
+    "-no-ocm-check   disable end-of-test OCM check.\n")
+DEF("check-size", HAS_ARG, QEMU_OPTION_EOT_DRAM_check_size,
+    "-check-size #   end-of-test DRAM check size.\n")
+DEF("no-insn-check", 0, QEMU_OPTION_no_insn_check,
+    "-no-insn-check  disable per-instruction checks (only EOT checks)\n")
+DEF("no-tlb-value-check", 0, QEMU_OPTION_no_tlb_value_check,
+    "-no-tlb-value-check  disable TLB value checking\n")
+DEF("no-flash-write-check", 0, QEMU_OPTION_no_flash_write_check,
+    "-no-flash-write-check  disable flash write checking\n")
+DEF("no-pc-miscompare-check", 0, QEMU_OPTION_no_pc_miscompare_check,
+    "-no-pc-miscompare-check  disable PC miscompare check\n")
+DEF("init-pc", HAS_ARG, QEMU_OPTION_init_pc,
+    "-init-pc #               start processor with specified PC value (in hexadecimal)\n")
+#endif
+
