@@ -2,8 +2,6 @@
  *  ubicom32 translation
  *
  * Copyright (c) 2017, The Linux Foundation. All rights reserved.
- * Linux Foundation chooses to take subject only to the GPLv2 license terms,
- * and distributes only under these terms.
  *
  *  Copyright (c) 2005-2007 CodeSourcery
  *  Written by Paul Brook

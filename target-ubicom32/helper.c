@@ -2,8 +2,6 @@
  *  ubicom32 helper defines
  *
  * Copyright (c) 2017, The Linux Foundation. All rights reserved.
- * Linux Foundation chooses to take subject only to the GPLv2 license terms,
- * and distributes only under these terms.
  *
  *  Copyright (c) 2006-2007 CodeSourcery
  *  Written by Paul Brook

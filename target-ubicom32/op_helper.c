@@ -2,8 +2,6 @@
  *  UBICOM32 helper routines
  *
  * Copyright (c) 2017, The Linux Foundation. All rights reserved.
- * Linux Foundation chooses to take subject only to the GPLv2 license terms,
- * and distributes only under these terms.
  *
  *  Copyright (c) 2009 Edgar E. Iglesias <edgar.iglesias@gmail.com>.
  *
